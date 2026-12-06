@@ -27,7 +27,7 @@ GAME_DIR="/path/to/美少女万华镜1" ./scripts/pipeline.sh
 
 - Installs `~/Applications/美少女万华镜1.app` (moving any previous copy to `~/.Trash`). Override with `APP_OUT_DIR`.
 - Saves, backups, and logs live under `~/Library/Application Support/Mangekyou1/` (`MANGEKYOU1_HOME` for isolated testing).
-- Default 60 fps pacing on ProMotion displays, notch-safe fullscreen (`⌃⌘F`), lossless PNG screenshots (`⌘S`), standard Edit menu, and full `csv.advkey` bindings.
+- Default 60 fps pacing on ProMotion displays, automatic tiered Retina 2× supersampling (`1280×720 → 2560×1440` internal FBO + 200% dual CFF OTF HiDPI font rasterization with 20-page glyph atlas and typewriter-safe scale switching), notch-safe fullscreen (`⌃⌘F`), lossless PNG screenshots (`⌘S`), standard Edit menu, and full `csv.advkey` bindings.
 
 ## License
 

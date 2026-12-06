@@ -2163,6 +2163,8 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             const int eff_shadow = std::clamp((sp && sp->shadow >= 0) ? sp->shadow : shadow, 0, 8);
             const uint32_t eff_color = (sp && sp->has_color) ? sp->color : color;
             const GlyphAtlas::Entry *cell = nullptr;
+            float glyph_ss = 1.0f;
+            int used_outline = eff_outline;
             if (k < base_count && rft_glyphs[k].face_id != 0) {
                 const auto &rg = rft_glyphs[k];
                 const int yoff = -static_cast<int>(std::lround(sascent)) +
@@ -2172,12 +2174,26 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
                      outline_color, rg.face_id, eff_shadow, shadow_color},
                     rg.pixels.data(), rg.w, rg.h, 0, yoff, rg.is_rgba);
             } else {
+                const float eff_px = k < base_count
+                    ? ((sp && sp->size > 0) ? std::clamp(sp->size, 1.0f, 256.0f) : size)
+                    : ruby_size;
                 const float gs = k < base_count
                                      ? ((sp && sp->size > 0) ? height_scale(std::clamp(sp->size, 1.0f, 256.0f)) : scale)
                                      : ruby_scale;
+                glyph_ss = GlyphSupersampleScale();
+                if (glyph_ss > 1.0f && eff_px * glyph_ss > 480.0f) {
+                    glyph_ss = std::max(1.0f, 480.0f / std::max(1.0f, eff_px));
+                }
+                const int r_outline = (glyph_ss > 1.0f)
+                    ? std::clamp(static_cast<int>(std::lround(eff_outline * glyph_ss)), 0, 16)
+                    : eff_outline;
+                const int r_shadow = (glyph_ss > 1.0f)
+                    ? std::clamp(static_cast<int>(std::lround(eff_shadow * glyph_ss)), 0, 16)
+                    : eff_shadow;
+                used_outline = r_outline;
                 cell = glyph_atlas_.Lookup(
-                    info, {glyphs[k], gs, eff_outline, eff_color, outline_color,
-                           font_face_id_, eff_shadow, shadow_color});
+                    info, {glyphs[k], gs * glyph_ss, r_outline, eff_color, outline_color,
+                           font_face_id_, r_shadow, shadow_color});
             }
             if (!cell) return false; // degenerate cell (legacy failure)
             if (glyph_atlas_.WasReset()) { evicted = true; break; }
@@ -2187,9 +2203,11 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             g.order=k;
             for(const auto& r:ruby_groups) if(k>=r.glyph_first && k<r.glyph_last) g.order=r.first;
             const float glyph_baseline=k<base_count ? baseline : outline+number("spacetop",0)+ascent*ruby_scale;
-            g.x=lx[k]+cell->xoff+shift;
-            g.y=glyph_baseline+ly[k]*line_h+cell->yoff-eff_outline;
-            g.w=cell->w; g.h=cell->h;
+            const float inv_ss = 1.0f / glyph_ss;
+            g.x=lx[k]+static_cast<float>(cell->xoff)*inv_ss+shift;
+            g.y=glyph_baseline+ly[k]*line_h+static_cast<float>(cell->yoff)*inv_ss-static_cast<float>(used_outline)*inv_ss;
+            g.w=static_cast<float>(cell->w)*inv_ss;
+            g.h=static_cast<float>(cell->h)*inv_ss;
             g.u0=cell->u0; g.v0=cell->v0; g.u1=cell->u1; g.v1=cell->v1;
             positioned.push_back(g);
             cells.push_back(cell);
@@ -2708,8 +2726,10 @@ void Compositor::SetRenderResolution(int width, int height) {
     const int nw = (width > 0 && height > 0) ? width : 0;
     const int nh = (width > 0 && height > 0) ? height : 0;
     if (nw == render_w_ && nh == render_h_) return;
+    const float prev_ss = GlyphSupersampleScale();
     render_w_ = nw;
     render_h_ = nh;
+    const float next_ss = GlyphSupersampleScale();
     ++revision_;
     if (!gl_ready_) return;
     if (scene_fbo_) { glDeleteFramebuffers(1, &scene_fbo_); scene_fbo_ = 0; }
@@ -2718,6 +2738,34 @@ void Compositor::SetRenderResolution(int width, int height) {
     trans_have_frame_ = false;
     ReleaseStageMaskGl();
     shaders_.ReleaseGl();
+    if (std::fabs(next_ss - prev_ss) > 0.01f) {
+        struct SavedText {
+            std::string id, text, font;
+            float size, wrap;
+            uint32_t color;
+            std::map<std::string, std::string> style;
+            std::vector<TextRuby> ruby;
+            std::vector<TextSpan> spans;
+        };
+        std::vector<SavedText> active_texts;
+        for (const auto &l : layers_) {
+            if (!l.text.empty() && !l.glyphs.empty()) {
+                active_texts.push_back({l.id, l.text, l.text_font, l.text_size,
+                                        l.text_wrap_width, l.text_color, l.text_style,
+                                        l.text_ruby, l.text_spans});
+            }
+        }
+        DropGlyphGl();
+        glyph_atlas_.Invalidate();
+        if (!active_texts.empty()) {
+            const std::string prev_font = font_path_;
+            for (const auto &t : active_texts) {
+                if (!t.font.empty() && t.font != font_path_) (void)LoadFont(t.font);
+                (void)SetText(t.id, t.text, t.size, t.color, t.wrap, t.style, t.ruby, t.spans);
+            }
+            if (!prev_font.empty() && prev_font != font_path_) (void)LoadFont(prev_font);
+        }
+    }
 }
 
 void Compositor::ReleaseStageMaskGl() {

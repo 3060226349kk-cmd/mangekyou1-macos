@@ -83,10 +83,10 @@ public:
 private:
     void NewPage();
 
-    // ~170 cells per 1024^2 page at typical 64x80 glyph boxes; six pages
-    // keep pathological style diversity bounded while normal dialogue never
-    // comes close. Reaching the watermark evicts everything and rebuilds.
-    static constexpr size_t kMaxPages = 12;
+    // ~170 cells per 1024^2 page at 1x (or ~80 cells at 2x Retina supersampling);
+    // pages allocate lazily on demand so 1x uses only 1-2 pages while 2x holds
+    // ~1,600 crisp CJK glyphs before watermark eviction.
+    static constexpr size_t kMaxPages = 20;
 
     std::map<Key, Entry> cache_;
     std::vector<Page> pages_;

@@ -109,6 +109,13 @@ public:
     void SetRenderResolution(int width, int height);
     int RenderWidth() const { return render_w_ > 0 ? render_w_ : stage_w_; }
     int RenderHeight() const { return render_h_ > 0 ? render_h_ : stage_h_; }
+    // TTF raster supersampling factor derived from backing FBO vs logical stage
+    // (1.0 when native or downscaled; up to 2.0 on Retina / 1080p supersampled FBOs).
+    float GlyphSupersampleScale() const {
+        if (stage_w_ <= 0 || render_w_ <= stage_w_) return 1.0f;
+        const float r = static_cast<float>(render_w_) / static_cast<float>(stage_w_);
+        return r > 2.0f ? 2.0f : (r < 1.0f ? 1.0f : r);
+    }
 
     // Tag handlers (called from the Lua bridge on the engine thread).
     void SetPackManager(PackManager *packs) { packs_ = packs; }

@@ -401,6 +401,41 @@ int main() {
               "unrelated text still renders after atlas eviction");
         c.Shutdown();
     }
+    // Retina 2x supersampling: doubling backing FBO via SetRenderResolution
+    // rasterizes TTF glyphs at 2x while preserving 1x stage-unit layout metrics
+    // and re-rasterizing already-active text layers cleanly.
+    {
+        artc::Compositor c; c.Init(256,192); c.SetPackManager(&packs);
+        Check(c.LoadFont(name), "load font for 2x supersampling test");
+        Check(c.SetText("ss.body","AA",40,0xffffff,200,{{"outline","2"},{"shadow","1"}}),
+              "rasterize 1x text before supersampling");
+        int w1 = 0, h1 = 0;
+        Check(c.GetMessageLayerMetrics("ss.body", w1, h1) && w1 > 0 && h1 > 0,
+              "1x text metrics valid");
+        const auto* l1 = Find(c, "ss.body");
+        const float gx1 = (l1 && l1->glyphs.size() == 2) ? l1->glyphs[1].x : -1.f;
+        const float gw1 = (l1 && l1->glyphs.size() == 2) ? l1->glyphs[0].w : -1.f;
+        c.SetRenderResolution(512, 384);
+        Check(std::abs(c.GlyphSupersampleScale() - 2.0f) < 0.01f,
+              "2x FBO sets GlyphSupersampleScale to 2.0");
+        int w2 = 0, h2 = 0;
+        Check(c.GetMessageLayerMetrics("ss.body", w2, h2) && w2 == w1 && h2 == h1,
+              "live 2x re-rasterization preserves exact stage-unit message metrics");
+        const auto* l2 = Find(c, "ss.body");
+        Check(l2 && l2->glyphs.size() == 2 &&
+              std::abs(l2->glyphs[1].x - gx1) <= 1.0f &&
+              std::abs(l2->glyphs[0].w - gw1) <= 1.5f,
+              "2x HiDPI glyphs keep stage-space advance and quad bounds invariant");
+        c.Draw();
+        artc::SnapshotImage snap;
+        Check(c.Snapshot(snap) && snap.width == 512 && snap.height == 384,
+              "2x supersampled FBO produces 512x384 snapshot");
+        size_t lit = 0;
+        for (size_t i = 0; i + 3 < snap.rgba.size(); i += 4)
+            if (snap.rgba[i] > 128 || snap.rgba[i+1] > 128 || snap.rgba[i+2] > 128) ++lit;
+        Check(lit > 400, "2x supersampled snapshot contains rendered HiDPI glyph pixels");
+        c.Shutdown();
+    }
     std::filesystem::remove(path);
     eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
     eglDestroyContext(display,context); eglDestroySurface(display,surface); eglTerminate(display);

@@ -2674,6 +2674,28 @@ int main(int argc, char** argv) {
         Check(ov_lua.DoString("assert(ov_clicked == 1)",
                               "verify opaque 600.0 blocked 500.d.2.0"),
               "opaque SetPixels backdrop 600.0 blocks underlying 500.d.2.0 button");
+
+        // iarsys64.dll GetDllVersion returns non-empty version so Qruppo boot.lua
+        // restores saved conf.winsize / sys.windowsize on relaunch instead of
+        // falling back to legacy ver0.
+        int req_w = 0, req_h = 0;
+        artc::LuaEngine::WindowBridge wb;
+        wb.set_window_size = [&](int w, int h) { req_w = w; req_h = h; return true; };
+        ov_lua.SetWindowBridge(std::move(wb));
+        Check(ov_lua.DoString(R"(
+            e:tag{'callnative', result='t.ver', module='iarsys64.dll', method='GetDllVersion'}
+            assert(e:var('t.ver') ~= '', 'GetDllVersion must be non-empty')
+            e:tag{'callnative', result='t.ok1', module='iarsys64.dll', method='SetWindowSize', param='1920x1080'}
+            assert(e:var('t.ok1') == '1')
+        )", "iarsys64 GetDllVersion + SetWindowSize"),
+              "iarsys64.dll GetDllVersion returns non-empty version and SetWindowSize parses 1920x1080");
+        Check(req_w == 1920 && req_h == 1080, "SetWindowSize forwarded 1920x1080 to WindowBridge");
+        Check(ov_lua.DoString(R"(
+            e:tag{'callnative', result='t.ok2', module='iarsys64.dll', method='SetWindowPosition', param='16,33,1696,954'}
+            assert(e:var('t.ok2') == '1')
+        )", "iarsys64 SetWindowPosition"),
+              "iarsys64.dll SetWindowPosition parses x,y,w,h");
+        Check(req_w == 1696 && req_h == 954, "SetWindowPosition forwarded 1696x954 to WindowBridge");
     }
     Check(e3_private_pass,"Pass private nonloop fades exactly 20 frames once, without finishing globals or loops");
     std::cout << "audio channels and wait regressions passed\n";

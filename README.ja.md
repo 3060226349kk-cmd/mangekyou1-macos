@@ -22,6 +22,7 @@ GAME_DIR="/path/to/美少女万华镜1" ./scripts/pipeline.sh
 ```
 
 - `~/Applications/美少女万华镜1.app` をアトミック署名インストール（既存アプリは `~/.Trash` へ退避）。
+- Retina 環境では自動 2× スーパーサンプリング描画（`1280×720 → 2560×1440` FBO＋200% CFF OTF HiDPI フォント、切替時もタイプライター進行を保持）、ProMotion 120Hz 60fps 固定、ノッチ回避フルスクリーン（`⌃⌘F`）に対応。
 - セーブ・設定・バックアップ・ログ：`~/Library/Application Support/Mangekyou1/`（`MANGEKYOU1_HOME` で分離可能）。
 
 ## ライセンス

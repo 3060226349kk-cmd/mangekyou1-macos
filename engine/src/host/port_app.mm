@@ -493,9 +493,13 @@ struct HostSession {
 
     int stage_w = 1600, stage_h = 900;
     bool limit_60fps = true;
+    float qa_render_scale = 0.0f;
     bool isolated_prefs = false;
     bool qa_offscreen = false;
     bool qa_fullscreen = false;
+    bool want_fullscreen = false;
+    int last_windowed_x = 0, last_windowed_y = 0;
+    int last_windowed_w = PORT_STAGE_W, last_windowed_h = PORT_STAGE_H;
     bool auto_seed_requested = false;
     bool pending_firstboot_cg_overlay = false;
     std::string gl_renderer_str;
@@ -554,10 +558,73 @@ struct HostSession {
     void FlushLiveSystemBank() {
         if (!booted || !ctx || !ctx->Started()) return;
         ctx->lua().DoString(
+            "if type(saveWindowsSize)=='function' then pcall(saveWindowsSize) end\n"
             "if type(saveconv)=='function' and type(conf)=='table' and "
             "type(gscr)=='table' and type(sys)=='table' then pcall(saveconv, true) end",
             "live-saveconv");
         (void)ctx->lua().SaveSystemData();
+    }
+
+    void UpdateRenderResolution(float gl_vw, float gl_vh) {
+        if (!ctx || !ctx->Started() || stage_w <= 0 || stage_h <= 0) return;
+        int target_w = 0, target_h = 0;
+        if (qa_offscreen) {
+            if (qa_render_scale > 1.01f) {
+                const float s = std::clamp(qa_render_scale, 1.0f, 2.0f);
+                const int rw = static_cast<int>(std::lround(stage_w * s));
+                const int rh = static_cast<int>(std::lround(stage_h * s));
+                if (rw <= 4096 && rh <= 4096 &&
+                    uint64_t(rw) * uint64_t(rh) <= 16777216ULL) {
+                    target_w = rw;
+                    target_h = rh;
+                }
+            }
+        } else if (stage_w <= 1920 && stage_h <= 1080 &&
+                   gl_vw > static_cast<float>(stage_w) * 1.05f &&
+                   gl_vh > static_cast<float>(stage_h) * 1.05f) {
+            const float ratio = std::min(gl_vw / static_cast<float>(stage_w),
+                                         gl_vh / static_cast<float>(stage_h));
+            float tier = 1.0f;
+            if (ratio >= 1.5f) tier = 2.0f;        // 1600x900 -> 3200x1800 (Retina 2x)
+            else if (ratio >= 1.15f) tier = 1.2f;  // 1600x900 -> 1920x1080 (1080p)
+            if (tier > 1.0f) {
+                int rw = static_cast<int>(std::lround(stage_w * tier));
+                int rh = static_cast<int>(std::lround(stage_h * tier));
+                if (rw > 4096 || rh > 4096 ||
+                    uint64_t(rw) * uint64_t(rh) > 16777216ULL) {
+                    const float cap = std::min({
+                        4096.0f / static_cast<float>(stage_w),
+                        4096.0f / static_cast<float>(stage_h),
+                        std::sqrt(16777216.0f /
+                                  (static_cast<float>(stage_w) * static_cast<float>(stage_h)))
+                    });
+                    if (cap > 1.05f) {
+                        rw = static_cast<int>(std::lround(stage_w * cap));
+                        rh = static_cast<int>(std::lround(stage_h * cap));
+                    } else {
+                        rw = 0;
+                        rh = 0;
+                    }
+                }
+                target_w = rw;
+                target_h = rh;
+            }
+        }
+        const int cur_w = ctx->compositor().RenderWidth();
+        const int cur_h = ctx->compositor().RenderHeight();
+        const int eff_w = target_w > 0 ? target_w : stage_w;
+        const int eff_h = target_h > 0 ? target_h : stage_h;
+        if (eff_w != cur_w || eff_h != cur_h) {
+            ctx->compositor().SetRenderResolution(target_w, target_h);
+            drawn_rev = ~0ull;
+            artc::Log(artc::kLogInfo,
+                      "host: render_fbo=" + std::to_string(eff_w) + "x" + std::to_string(eff_h) +
+                          " (stage=" + std::to_string(stage_w) + "x" + std::to_string(stage_h) +
+                          ", glyph_ss=" +
+                          std::to_string(static_cast<int>(std::lround(
+                              ctx->compositor().GlyphSupersampleScale() * 100.0f))) +
+                          "%)");
+        }
     }
 
     void FlushSystemDataOnExit() {
@@ -596,6 +663,7 @@ struct HostSession {
                 if (qa_offscreen) { qa_fullscreen = want_fs; drawn_rev = ~0ull; return true; }
                 NSWindow *w = g_main_window;
                 if (!w) return false;
+                want_fullscreen = want_fs;
                 if ((((w.styleMask & NSWindowStyleMaskFullScreen) != 0)) != want_fs)
                     [w toggleFullScreen:nil];
                 return true;
@@ -607,9 +675,21 @@ struct HostSession {
             };
             wb.set_window_size = [this](int w, int h) -> bool {
                 if (w <= 0 || h <= 0) return false;
-                if (qa_offscreen) { pt_w = float(w); pt_h = float(h); drawn_rev = ~0ull; return true; }
+                if (qa_offscreen) {
+                    last_windowed_w = w;
+                    last_windowed_h = h;
+                    pt_w = float(w);
+                    pt_h = float(h);
+                    drawn_rev = ~0ull;
+                    return true;
+                }
                 NSWindow *win = g_main_window;
-                if (win && ((win.styleMask & NSWindowStyleMaskFullScreen) != 0)) [win toggleFullScreen:nil];
+                if (win && ((win.styleMask & NSWindowStyleMaskFullScreen) != 0)) {
+                    want_fullscreen = false;
+                    [win toggleFullScreen:nil];
+                }
+                last_windowed_w = w;
+                last_windowed_h = h;
                 std::lock_guard<std::mutex> lk(mutex);
                 pending_fit_screen = false; pending_win_w = w; pending_win_h = h;
                 return true;
@@ -629,17 +709,29 @@ struct HostSession {
             };
             wb.get_window_rect = [this](int *x, int *y, int *w, int *h) -> bool {
                 if (qa_offscreen) {
-                    if (x) *x = 0; if (y) *y = 0;
-                    if (w) *w = int(std::lround(pt_w)); if (h) *h = int(std::lround(pt_h));
+                    if (x) *x = last_windowed_x; if (y) *y = last_windowed_y;
+                    if (w) *w = last_windowed_w; if (h) *h = last_windowed_h;
                     return true;
                 }
                 NSWindow *win = g_main_window;
                 if (!win) return false;
+                const BOOL is_fs = ((win.styleMask & NSWindowStyleMaskFullScreen) != 0) || want_fullscreen;
+                if (is_fs) {
+                    if (x) *x = last_windowed_x;
+                    if (y) *y = last_windowed_y;
+                    if (w) *w = last_windowed_w;
+                    if (h) *h = last_windowed_h;
+                    return true;
+                }
                 const NSRect cr = [win contentRectForFrameRect:win.frame];
-                if (x) *x = int(std::lround(cr.origin.x));
-                if (y) *y = int(std::lround(cr.origin.y));
-                if (w) *w = int(std::lround(cr.size.width));
-                if (h) *h = int(std::lround(cr.size.height));
+                last_windowed_x = int(std::lround(cr.origin.x));
+                last_windowed_y = int(std::lround(cr.origin.y));
+                last_windowed_w = int(std::lround(cr.size.width));
+                last_windowed_h = int(std::lround(cr.size.height));
+                if (x) *x = last_windowed_x;
+                if (y) *y = last_windowed_y;
+                if (w) *w = last_windowed_w;
+                if (h) *h = last_windowed_h;
                 return true;
             };
             ctx->lua().SetWindowBridge(std::move(wb));
@@ -701,6 +793,13 @@ struct HostSession {
             req.accepted = accepted;
             return accepted;
         });
+        {
+            float vx_pt = 0, vy_top_pt = 0, vw_pt = 1, vh_pt = 1;
+            ComputeStageViewportPoints(&vx_pt, &vy_top_pt, &vw_pt, &vh_pt);
+            const float rx = (pt_w > 0.f) ? (fb_w / pt_w) : 1.f;
+            const float ry = (pt_h > 0.f) ? (fb_h / pt_h) : 1.f;
+            UpdateRenderResolution(vw_pt * rx, vh_pt * ry);
+        }
         if (!ctx->BootFramework(false)) return false;
         booted = true;
         return true;
@@ -870,6 +969,7 @@ struct HostSession {
         const GLint gl_vy = static_cast<GLint>(std::lround(bottom_y_pt * ry));
         const GLsizei gl_vw = std::max<GLsizei>(1, static_cast<GLsizei>(std::lround(vw_pt * rx)));
         const GLsizei gl_vh = std::max<GLsizei>(1, static_cast<GLsizei>(std::lround(vh_pt * ry)));
+        UpdateRenderResolution(static_cast<float>(gl_vw), static_cast<float>(gl_vh));
         glViewport(gl_vx, gl_vy, gl_vw, gl_vh);
         ctx->compositor().Draw();
     }
@@ -1369,7 +1469,7 @@ ScopedDialogGuard::~ScopedDialogGuard() {
     const BOOL inFullScreen = win && ((win.styleMask & NSWindowStyleMaskFullScreen) != 0);
     int reqW = 0, reqH = 0;
     bool reqFit = false;
-    if (!inFullScreen) {
+    if (!inFullScreen && !g_session->want_fullscreen) {
         std::lock_guard<std::mutex> lk(g_session->mutex);
         reqW = g_session->pending_win_w;
         reqH = g_session->pending_win_h;
@@ -1378,20 +1478,30 @@ ScopedDialogGuard::~ScopedDialogGuard() {
         g_session->pending_win_h = 0;
         g_session->pending_fit_screen = false;
     }
-    if (win && !inFullScreen && (reqFit || (reqW > 0 && reqH > 0))) {
+    if (win && !inFullScreen && !g_session->want_fullscreen && (reqFit || (reqW > 0 && reqH > 0))) {
         const NSRect usable = scr ? scr.visibleFrame : NSMakeRect(0, 0, 1440, 900);
         const NSRect sampleFrame = [win frameRectForContentRect:NSMakeRect(0, 0, 100, 100)];
         const double titleBar = std::max(0.0, double(sampleFrame.size.height - 100.0));
         const double availW = std::max(320.0, double(usable.size.width));
         const double availH = std::max(240.0, double(usable.size.height) - titleBar);
-        double targetW = reqFit ? availW : double(reqW);
-        double targetH = reqFit ? (availW * double(g_session->stage_h) / double(g_session->stage_w))
-                                : double(reqH);
-        const double clampScale = std::min({1.0, availW / targetW, availH / targetH});
-        const NSSize newContent = NSMakeSize(std::floor(targetW * clampScale),
-                                             std::floor(targetH * clampScale));
+        const double maxW = reqFit ? availW : std::min(availW, double(reqW));
+        const double maxH = reqFit ? availH : std::min(availH, double(reqH));
+        const double aspect = double(g_session->stage_w) / std::max(1.0, double(g_session->stage_h));
+        double fitW = maxW;
+        double fitH = fitW / aspect;
+        if (fitH > maxH) {
+            fitH = maxH;
+            fitW = fitH * aspect;
+        }
+        const NSSize newContent = NSMakeSize(std::max(320.0, std::floor(fitW)),
+                                             std::max(180.0, std::floor(fitH)));
         [win setContentSize:newContent];
         [win center];
+        const NSRect cr = [win contentRectForFrameRect:win.frame];
+        g_session->last_windowed_x = int(std::lround(cr.origin.x));
+        g_session->last_windowed_y = int(std::lround(cr.origin.y));
+        g_session->last_windowed_w = int(std::lround(cr.size.width));
+        g_session->last_windowed_h = int(std::lround(cr.size.height));
         [self syncLayerScaleAndDrawable];
         g_session->drawn_rev = ~0ull;
     }
@@ -1682,12 +1792,31 @@ ScopedDialogGuard::~ScopedDialogGuard() {
 
 - (void)windowWillEnterFullScreen:(NSNotification *)notification {
     (void)notification;
-    if (g_session) g_session->ReleaseAllKeysOnMainThread();
+    if (g_session) {
+        if (self.mainWindow && ((self.mainWindow.styleMask & NSWindowStyleMaskFullScreen) == 0)) {
+            bool hasPending = false;
+            {
+                std::lock_guard<std::mutex> lk(g_session->mutex);
+                hasPending = (g_session->pending_win_w > 0 && g_session->pending_win_h > 0) ||
+                             g_session->pending_fit_screen;
+            }
+            if (!hasPending) {
+                const NSRect cr = [self.mainWindow contentRectForFrameRect:self.mainWindow.frame];
+                g_session->last_windowed_x = int(std::lround(cr.origin.x));
+                g_session->last_windowed_y = int(std::lround(cr.origin.y));
+                g_session->last_windowed_w = int(std::lround(cr.size.width));
+                g_session->last_windowed_h = int(std::lround(cr.size.height));
+            }
+        }
+        g_session->want_fullscreen = true;
+        g_session->ReleaseAllKeysOnMainThread();
+    }
 }
 
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
     (void)notification;
     if (g_session) {
+        g_session->want_fullscreen = true;
         g_session->drawn_rev = ~0ull;
         if (g_session->ctx && g_session->ctx->Started())
             g_session->ctx->lua().SetSystemValue("fullscreen", "1");
@@ -1704,6 +1833,7 @@ ScopedDialogGuard::~ScopedDialogGuard() {
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
     (void)notification;
     if (g_session) {
+        g_session->want_fullscreen = false;
         g_session->drawn_rev = ~0ull;
         if (g_session->ctx && g_session->ctx->Started())
             g_session->ctx->lua().SetSystemValue("fullscreen", "0");
@@ -1750,6 +1880,7 @@ ScopedDialogGuard::~ScopedDialogGuard() {
 - (IBAction)onWindowFitScreen:(id)sender {
     (void)sender;
     if (!g_session) return;
+    g_session->want_fullscreen = false;
     if (self.mainWindow && (self.mainWindow.styleMask & NSWindowStyleMaskFullScreen) != 0) {
         [self.mainWindow toggleFullScreen:nil];
     }
@@ -1761,6 +1892,7 @@ ScopedDialogGuard::~ScopedDialogGuard() {
 
 - (void)requestWindowPresetWidth:(int)w height:(int)h {
     if (!g_session) return;
+    g_session->want_fullscreen = false;
     if (self.mainWindow && (self.mainWindow.styleMask & NSWindowStyleMaskFullScreen) != 0) {
         [self.mainWindow toggleFullScreen:nil];
     }
@@ -2256,6 +2388,8 @@ int main(int argc, char **argv) {
                 return 0;
             } else if (arg == "--headless-qa") {
                 session->qa_offscreen = true;
+            } else if (arg == "--render-scale" && i + 1 < argc) {
+                session->qa_render_scale = std::strtof(argv[++i], nullptr);
             } else if (arg == "--auto-seed") {
                 session->auto_seed_requested = true;
             } else if (arg == "--state-json" && i + 1 < argc) {
@@ -2349,9 +2483,7 @@ int main(int argc, char **argv) {
             // Prevent AppKit from auto-injecting a duplicate fullscreen item into 窗口.
             [[NSUserDefaults standardUserDefaults] setBool:NO
                                                     forKey:@"NSFullScreenMenuItemEverywhere"];
-            [[NSUserDefaults standardUserDefaults] registerDefaults:@{
-                kPrefLimit60 : @YES
-            }];
+            [[NSUserDefaults standardUserDefaults] registerDefaults:@{kPrefLimit60 : @YES}];
             session->limit_60fps = [[NSUserDefaults standardUserDefaults] boolForKey:kPrefLimit60];
         } else {
             session->limit_60fps = true;
@@ -2614,6 +2746,8 @@ int main(int argc, char **argv) {
                     @"gl_renderer" : ([NSString stringWithUTF8String:session->gl_renderer_str.c_str()] ?: @""),
                     @"stage_w" : @(session->stage_w),
                     @"stage_h" : @(session->stage_h),
+                    @"render_w" : @(session->ctx->compositor().RenderWidth()),
+                    @"render_h" : @(session->ctx->compositor().RenderHeight()),
                     @"script_file" : ([NSString stringWithUTF8String:session->ctx->runner().CurrentFile().c_str()] ?: @""),
                     @"script_line" : @(static_cast<unsigned long long>(session->ctx->runner().CurrentIndex())),
                     @"active_message_text" : ([NSString stringWithUTF8String:msg_txt.c_str()] ?: @""),
@@ -2766,6 +2900,13 @@ int main(int argc, char **argv) {
         [ctrl installLifecycleObservers];
         [ctrl refreshMenuStates];
         [window center];
+        {
+            const NSRect cr = [window contentRectForFrameRect:window.frame];
+            session->last_windowed_x = int(std::lround(cr.origin.x));
+            session->last_windowed_y = int(std::lround(cr.origin.y));
+            session->last_windowed_w = int(std::lround(cr.size.width));
+            session->last_windowed_h = int(std::lround(cr.size.height));
+        }
         [window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         window.acceptsMouseMovedEvents = YES;

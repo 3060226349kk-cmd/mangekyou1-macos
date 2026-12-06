@@ -51,8 +51,8 @@ const GlyphAtlas::Entry *GlyphAtlas::LookupBitmap(const Key &key,
     }
     ++misses_;
 
-    const int pad = is_rgba ? 0 : std::clamp(key.outline, 0, 8);
-    const int shadow = is_rgba ? 0 : std::clamp(key.shadow, 0, 8);
+    const int pad = is_rgba ? 0 : std::clamp(key.outline, 0, 16);
+    const int shadow = is_rgba ? 0 : std::clamp(key.shadow, 0, 16);
     const int mw = gw + 2 * pad, mh = gh + 2 * pad;
     const int cw = mw + shadow, ch = mh + shadow;
     if (cw + 2 > Page::kWidth || ch + 2 > Page::kHeight) {

@@ -343,6 +343,10 @@ bool LuaEngine::TagCallNative(const std::string &tag, TagAttrs &m) {
             if (!result.empty()) vars_[result] = ok ? "1" : "0";
             return true;
         }
+        if (method == "getdllversion") {
+            if (!result.empty()) vars_[result] = "1.0";
+            return true;
+        }
         if (method == "getdesktopsize") {
             int x = 0, y = 0;
             int w = sysvals_.count("screen_width") ? std::atoi(sysvals_["screen_width"].c_str()) : 1920;

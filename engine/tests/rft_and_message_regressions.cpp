@@ -171,9 +171,11 @@ int main() {
             assert(tonumber(e:var("t.w")) > 0, "expected positive message width")
             assert(tonumber(e:var("t.h")) > 0, "expected positive message height")
 
-            -- Safe no-ops for Windows/console APIs
+            -- iarsys64.dll GetDllVersion returns "1.0"; unknown callnative methods remain safe no-ops returning ""
             e:tag{"callnative", module="iarsys64.dll", method="GetDllVersion", result="t.dllver"}
-            assert(e:var("t.dllver") == "", "callnative returns empty string")
+            assert(e:var("t.dllver") == "1.0", "iarsys64 GetDllVersion returns 1.0")
+            e:tag{"callnative", module="unknown.dll", method="NoSuchMethod", result="t.unk"}
+            assert(e:var("t.unk") == "", "unknown callnative returns empty string")
             e:callOeAPI{ type=0 }
             e:callShellExecute{ file="Updater.exe" }
             assert(os.execute() == 0, "sandboxed os.execute returns 0 (no shell)")

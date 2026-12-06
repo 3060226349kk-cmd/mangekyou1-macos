@@ -42,7 +42,7 @@ GAME_DIR="/path/to/美少女万华镜1" ./scripts/pipeline.sh
 
 - 首次启动若未在默认路径（`~/Projects/Gal/美少女万华镜1`）找到游戏，会弹出中文面板选择含 `root.pfs` 的游戏目录。
 - 存档、设置、自动备份与日志：`~/Library/Application Support/Mangekyou1/`（`savedata/`、`Backups/`、`Logs/engine.log`；设置 `MANGEKYOU1_HOME` 可隔离测试）。
-- 高刷屏（120 Hz ProMotion）默认锁稳 60 FPS；刘海屏全屏避让（`⌃⌘F`）；无损 PNG 截图（`⌘S` → `~/Pictures/美少女万华镜1/`）；标准「编辑」菜单；全 CG 解锁严格仅合并 `全CG存档/savedata/saveg.dat` 的 `g.script` 图鉴字段，绝不覆盖进度槽；键位对齐 `csv.advkey`（`Esc`/`Backspace` 独立键码、`F1` 履历、`F2` 菜单、`F3` 自动、`F4` 快进、`F7`/`F8` 存读档、方向键左右快存快读）。
+- 高刷屏（120 Hz ProMotion）默认锁稳 60 FPS；Retina 屏自动启用分档 2× 超采样渲染（`1280×720 → 2560×1440` 离屏 FBO + 200% 双 CFF OTF HiDPI 字体光栅化，20 页字形图集且跨倍率切换保留打字机进度）；刘海屏全屏避让（`⌃⌘F`）；无损 PNG 截图（`⌘S` → `~/Pictures/美少女万华镜1/`）；标准「编辑」菜单；全 CG 解锁严格仅合并 `全CG存档/savedata/saveg.dat` 的 `g.script` 图鉴字段，绝不覆盖进度槽；键位对齐 `csv.advkey`（`Esc`/`Backspace` 独立键码、`F1` 履历、`F2` 菜单、`F3` 自动、`F4` 快进、`F7`/`F8` 存读档、方向键左右快存快读）。
 
 ## 致谢与许可证
 
